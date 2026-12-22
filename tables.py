@@ -108,7 +108,8 @@ def sensitivity_table():
 
 
 if __name__ == "__main__":
-    out = Path("paper/tables")
+    out = Path("outputs/tables")
+    out.mkdir(parents=True, exist_ok=True)
     for name, table in (("main", main_table), ("cross_dataset", dataset_table),
                         ("cross_arch", architecture_table), ("ablation", ablation_table), ("sensitivity", sensitivity_table)):
         (out / f"{name}.tex").write_text("\n".join([*table(), r"\bottomrule", r"\end{tabular}"]) + "\n", newline="\n")

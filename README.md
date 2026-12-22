@@ -4,7 +4,7 @@ Training-free video object segmentation with an incremental ridge appearance mem
 
 Given the mask of the first frame, MIRRA segments the same objects in the rest of the video with a frozen image backbone. kNN label propagation keeps track of where each object is, and a ridge regression model solved in closed form from a Gram-matrix memory keeps track of what it looks like. Nothing is trained.
 
-Paper: [paper/MIRRA.pdf](paper/MIRRA.pdf)
+Paper: [MIRRA: Training-Free Video Object Segmentation via Incremental Ridge Appearance Memory](paper/13525128_Mochamad_Fachri_Alfaridzi_MIRRA_Training-Free_Video_Object_Segmentation_via_Incremental_Ridge_Appearance_Memory.pdf)
 
 ![pipeline](paper/figures/pipeline.png)
 
@@ -24,7 +24,7 @@ Paper: [paper/MIRRA.pdf](paper/MIRRA.pdf)
 | `analysis.py` | anisotropy, eigen-direction attribution, masks of single frames |
 | `uziel.py` | baseline of Uziel et al. on the same features |
 | `convert.py` | SegTrack-v2 and YouTube-VOS to the DAVIS layout |
-| `tables.py`, `figures.py` | paper tables, numbers in the text, figures |
+| `tables.py`, `figures.py` | paper tables, numbers in the text, figures, written to `outputs/` |
 | `results/` | per-video scores behind every number in the paper |
 
 ## Setup

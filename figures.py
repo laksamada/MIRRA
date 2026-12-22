@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 import matplotlib
 import numpy as np
@@ -18,7 +19,9 @@ plt.rcParams.update({"font.family": "serif", "font.serif": ["Times New Roman", "
 
 
 def save(fig, name):
-    fig.savefig(f"paper/figures/{name}.pdf", dpi=400)
+    out = Path("outputs/figures")
+    out.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out / f"{name}.pdf", dpi=400)
     plt.close(fig)
 
 
