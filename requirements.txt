@@ -1,0 +1,7 @@
+torch>=2.6
+timm>=1.0.20
+numpy
+pillow
+scipy
+matplotlib
+davis2017-evaluation @ git+https://github.com/davisvideochallenge/davis2017-evaluation.git@ac7c43fca936f9722837b7fbd337d284ba37004b

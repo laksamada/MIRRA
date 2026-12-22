@@ -1,0 +1,277 @@
+{
+ "backbone": "convnext_base.fb_in22k_ft_in1k",
+ "short": 960,
+ "anisotropy": 0.7745408490300179,
+ "per_video": {
+  "bike-packing": {
+   "leading_share": [
+    0.8469349145889282,
+    0.0443766787648201
+   ],
+   "patches": 17591,
+   "skipped": 0,
+   "cos_v1_mean": 0.9996655583381653
+  },
+  "blackswan": {
+   "leading_share": [
+    0.7463326454162598,
+    0.04708684980869293
+   ],
+   "patches": 5709,
+   "skipped": 0,
+   "cos_v1_mean": 0.9984534382820129
+  },
+  "bmx-trees": {
+   "leading_share": [
+    0.730625331401825,
+    0.0164323840290308
+   ],
+   "patches": 1824,
+   "skipped": 0,
+   "cos_v1_mean": 0.9981775879859924
+  },
+  "breakdance": {
+   "leading_share": [
+    0.8899233341217041,
+    0.05110722407698631
+   ],
+   "patches": 9204,
+   "skipped": 0,
+   "cos_v1_mean": 0.9999143481254578
+  },
+  "camel": {
+   "leading_share": [
+    0.8128889799118042,
+    0.05772672966122627
+   ],
+   "patches": 13146,
+   "skipped": 0,
+   "cos_v1_mean": 0.9998339414596558
+  },
+  "car-roundabout": {
+   "leading_share": [
+    0.9023952484130859,
+    0.06329472362995148
+   ],
+   "patches": 12308,
+   "skipped": 0,
+   "cos_v1_mean": 0.9999592900276184
+  },
+  "car-shadow": {
+   "leading_share": [
+    0.8911429047584534,
+    0.05611327663064003
+   ],
+   "patches": 2656,
+   "skipped": 0,
+   "cos_v1_mean": 0.9998701214790344
+  },
+  "cows": {
+   "leading_share": [
+    0.7652249932289124,
+    0.05395597591996193
+   ],
+   "patches": 14859,
+   "skipped": 0,
+   "cos_v1_mean": 0.9997193217277527
+  },
+  "dance-twirl": {
+   "leading_share": [
+    0.8587927222251892,
+    0.02986004203557968
+   ],
+   "patches": 9384,
+   "skipped": 0,
+   "cos_v1_mean": 0.9998336434364319
+  },
+  "dog": {
+   "leading_share": [
+    0.7136356830596924,
+    0.05189008265733719
+   ],
+   "patches": 7641,
+   "skipped": 0,
+   "cos_v1_mean": 0.992689311504364
+  },
+  "dogs-jump": {
+   "leading_share": [
+    0.7052359580993652,
+    0.015805242583155632
+   ],
+   "patches": 6874,
+   "skipped": 0,
+   "cos_v1_mean": 0.9992580413818359
+  },
+  "drift-chicane": {
+   "leading_share": [
+    0.7951504588127136,
+    0.009538949467241764
+   ],
+   "patches": 1336,
+   "skipped": 0,
+   "cos_v1_mean": 0.9987627267837524
+  },
+  "drift-straight": {
+   "leading_share": [
+    0.8874397277832031,
+    0.020116284489631653
+   ],
+   "patches": 6285,
+   "skipped": 0,
+   "cos_v1_mean": 0.9997225403785706
+  },
+  "goat": {
+   "leading_share": [
+    0.7259198427200317,
+    0.03792264685034752
+   ],
+   "patches": 7266,
+   "skipped": 0,
+   "cos_v1_mean": 0.9992660284042358
+  },
+  "gold-fish": {
+   "leading_share": [
+    0.9112138152122498,
+    0.027200859040021896
+   ],
+   "patches": 19646,
+   "skipped": 0,
+   "cos_v1_mean": 0.9999209642410278
+  },
+  "horsejump-high": {
+   "leading_share": [
+    0.8842095732688904,
+    0.02932921051979065
+   ],
+   "patches": 2586,
+   "skipped": 0,
+   "cos_v1_mean": 0.9999299645423889
+  },
+  "india": {
+   "leading_share": [
+    0.7763534188270569,
+    0.04475204646587372
+   ],
+   "patches": 14626,
+   "skipped": 0,
+   "cos_v1_mean": 0.9973446726799011
+  },
+  "judo": {
+   "leading_share": [
+    0.8077803254127502,
+    0.0349600724875927
+   ],
+   "patches": 4706,
+   "skipped": 0,
+   "cos_v1_mean": 0.9994193315505981
+  },
+  "kite-surf": {
+   "leading_share": [
+    0.7351536154747009,
+    0.009618082083761692
+   ],
+   "patches": 1248,
+   "skipped": 0,
+   "cos_v1_mean": 0.998956561088562
+  },
+  "lab-coat": {
+   "leading_share": [
+    0.8836541771888733,
+    0.02099197916686535
+   ],
+   "patches": 20615,
+   "skipped": 97,
+   "cos_v1_mean": 0.9994421601295471
+  },
+  "libby": {
+   "leading_share": [
+    0.6323467493057251,
+    0.018230106681585312
+   ],
+   "patches": 1790,
+   "skipped": 0,
+   "cos_v1_mean": 0.9994646906852722
+  },
+  "loading": {
+   "leading_share": [
+    0.8652776479721069,
+    0.05669752508401871
+   ],
+   "patches": 15676,
+   "skipped": 0,
+   "cos_v1_mean": 0.9998674392700195
+  },
+  "mbike-trick": {
+   "leading_share": [
+    0.80693519115448,
+    0.011984140612185001
+   ],
+   "patches": 6687,
+   "skipped": 0,
+   "cos_v1_mean": 0.9985774755477905
+  },
+  "motocross-jump": {
+   "leading_share": [
+    0.7443193197250366,
+    0.015306023880839348
+   ],
+   "patches": 11028,
+   "skipped": 0,
+   "cos_v1_mean": 0.9969688057899475
+  },
+  "paragliding-launch": {
+   "leading_share": [
+    0.7877759337425232,
+    0.018257802352309227
+   ],
+   "patches": 4331,
+   "skipped": 0,
+   "cos_v1_mean": 0.9995716214179993
+  },
+  "parkour": {
+   "leading_share": [
+    0.8351892232894897,
+    0.02218584157526493
+   ],
+   "patches": 5167,
+   "skipped": 0,
+   "cos_v1_mean": 0.999854326248169
+  },
+  "pigs": {
+   "leading_share": [
+    0.7566941380500793,
+    0.0521516352891922
+   ],
+   "patches": 28015,
+   "skipped": 0,
+   "cos_v1_mean": 0.9988235235214233
+  },
+  "scooter-black": {
+   "leading_share": [
+    0.8955133557319641,
+    0.014205715619027615
+   ],
+   "patches": 4605,
+   "skipped": 0,
+   "cos_v1_mean": 0.9998327493667603
+  },
+  "shooting": {
+   "leading_share": [
+    0.7533707618713379,
+    0.03443598374724388
+   ],
+   "patches": 14733,
+   "skipped": 0,
+   "cos_v1_mean": 0.9978951811790466
+  },
+  "soapbox": {
+   "leading_share": [
+    0.8298715353012085,
+    0.008519128896296024
+   ],
+   "patches": 15444,
+   "skipped": 0,
+   "cos_v1_mean": 0.9997950792312622
+  }
+ }
+}

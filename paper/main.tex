@@ -1,0 +1,470 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{amsmath,amssymb,amsfonts,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cite}
+
+\graphicspath{{figures/}}
+\setlength{\intextsep}{5pt plus 2pt minus 2pt}
+\newcommand{\fig}[2]{\IfFileExists{figures/#1}{\includegraphics[width=#2]{#1}}{\fbox{\parbox[c][2.6cm][c]{\dimexpr#2-2\fboxsep-2\fboxrule}{\centering\scriptsize figure #1 pending}}}}
+\urlstyle{same}
+% fill in the two links here
+\newcommand{\repourl}{\url{https://github.com/laksamada/MIRRA}}
+\newcommand{\videourl}{\url{https://www.youtube.com/watch?v=[video-id]}}
+\newcommand{\R}{\mathbb{R}}
+\renewcommand{\vec}[1]{\mathbf{#1}}
+\newcommand{\xh}{\hat{\vec{x}}}
+
+\begin{document}
+
+\title{MIRRA: Training-Free Video Object Segmentation via Incremental Ridge Appearance Memory}
+
+\author{\IEEEauthorblockN{Mochamad Fachri Alfaridzi -- 13525128}
+\IEEEauthorblockA{Program Studi Teknik Informatika\\
+Sekolah Teknik Elektro dan Informatika\\
+Institut Teknologi Bandung, Jalan Ganesha 10, Bandung 40132\\
+E-mail: 13525128@std.stei.itb.ac.id, itsfachri00@gmail.com}}
+
+\maketitle
+
+\begin{abstract}
+Semi-supervised video object segmentation (VOS) propagates a first-frame mask through a video. With frozen self-supervised backbones, the standard training-free procedure is k-nearest-neighbour (kNN) label propagation, which labels every image patch by a vote of its most similar patches in earlier frames. We present MIRRA (Memory via Incremental Ridge Regression for Appearance), a training-free method that keeps a per-video linear appearance model, obtained from the normal equations of weighted ridge regression, as a Gram-matrix memory. Every five frames it is updated with the patches that the method is most confident about, and its scores are multiplied with those of propagation. A Laplacian linear system solved by preconditioned conjugate gradient refines the result at pixel level. At identical propagation, MIRRA raises $\mathcal{J}\&\mathcal{F}$, the mean of mask overlap ($\mathcal{J}$) and boundary accuracy ($\mathcal{F}$), on DAVIS-17 val from 76.66 to 81.88 with the DINOv3 Vision Transformer ViT-B and improves 8 of 9 dataset--backbone pairs on DAVIS-17, SegTrack-v2 and YouTube-VOS and 10 of 11 backbones on DAVIS-17. The gain is largest (up to +17.5) on anisotropic ConvNeXt features, where, as an eigen-analysis shows, one shared mean direction dominates cosine similarity and the ridge inverse damps it. On EfficientNetV2-S, the most isotropic backbone, MIRRA is 6.21 points below kNN propagation with the same setting.
+\end{abstract}
+
+\begin{IEEEkeywords}
+video object segmentation, ridge regression, normal equations, eigendecomposition, graph Laplacian, conjugate gradient
+\end{IEEEkeywords}
+
+% =====================================================================
+\section{Introduction}
+
+\textbf{Background.} Video editing, dataset annotation and robotics often need a mask of one object in every frame of a video. Drawing them by hand is slow, since a ten-second clip at 24 frames per second already has 240 frames. Semi-supervised video object segmentation (VOS) reduces the manual work to a single mask. The user marks the objects in the first frame, and the algorithm must find the same objects in all later frames (Fig.~\ref{fig:task}). The task is hard because the object changes while the video plays. It moves, turns and deforms, other objects pass in front of it, and similar-looking objects appear next to it.
+
+\begin{figure}[!htb]
+\centering
+\fig{task.pdf}{\columnwidth}
+\caption{Semi-supervised VOS on a video from MOSE (coMplex video Object SEgmentation)~\cite{ding2023mose}, a dataset that is used in this paper only for illustration. Only the mask of frame 0 is given (two riders and two motorcycles). Later masks must be produced by the algorithm.}
+\label{fig:task}
+\end{figure}
+
+Accurate VOS models such as STM~\cite{oh2019stm}, XMem~\cite{cheng2022xmem}, Cutie~\cite{cheng2024cutie} and SAM~2 (Segment Anything Model~2)~\cite{ravi2024sam2} learn how to find the object again from large video datasets in which every frame has been annotated by hand. Such annotations are expensive, and the trained model is tied to the kind of video it was trained on.
+
+A different line of work uses self-supervised vision backbones. A backbone is a pretrained neural network that turns an image into feature vectors. A self-supervised backbone learns from images without any labels. DINO (self-DIstillation with NO labels)~\cite{caron2021dino}, DINOv2~\cite{oquab2024dinov2} and DINOv3~\cite{simeoni2025dinov3} are Vision Transformers (ViT)~\cite{dosovitskiy2021vit}, networks that cut an image into small square patches ($16\times16$ or $14\times14$ pixels) and turn every patch into a feature vector. Patches of the same object tend to have similar vectors. Their quality on video is measured without any training, by copying the labels of the first frame to later frames, letting each patch vote with the $k$ most similar patches of recent frames~\cite{jabri2020crw,caron2021dino}. This k-nearest-neighbour (kNN) label propagation is simple and works with any backbone, but every decision is local. An error in one frame is copied to the next, and errors accumulate over time. In addition, when the feature vectors of all patches point in almost the same direction, every patch looks similar to every other patch and the nearest neighbours carry little information about the object. As a result, its accuracy depends strongly on which backbone produces the features.
+
+Classical image-processing problems such as image matting~\cite{levin2008matting}, random-walk segmentation~\cite{grady2006random} and the guided filter~\cite{he2013guided} are solved by one linear system instead of by training, need no labelled data, and can be analysed exactly.
+
+\textbf{Problem statement.} First, how can the appearance of each object, observed over many frames, be accumulated without training a network by gradient descent? Second, can this be done in closed form, that is, by solving linear systems directly, with memory and cost that do not grow with the length of the video? Third, which property of the feature space decides how much such a model helps?
+
+\textbf{Objectives.} The objectives are to design a training-free VOS method whose learning step is the solution of a linear system, to evaluate it fairly against kNN label propagation with identical settings on several datasets and backbones, and to explain its behaviour with the eigenstructure of the features.
+
+\textbf{Scope.} Backbones are frozen and used as published, and no network weight is changed. Only the first-frame mask is given, and only objects visible in the first frame are tracked.
+
+% =====================================================================
+\section{Theoretical Background}
+
+\subsection{Image Segmentation}
+A colour image gives every pixel a red, green and blue (RGB) intensity. Segmentation assigns every pixel one of $K$ labels, numbered from 0, where label 0 is the background. The pixels with label $c$ form the mask of label $c$. Two kinds of segmentation differ in what a label means (Fig.~\ref{fig:segtypes}). In semantic segmentation a label is a category (both riders in Fig.~\ref{fig:segtypes} are \textit{person}). In object (instance) segmentation a label is one individual object, and each rider has its own label even though both are persons. VOS uses object labels, because the user wants to follow a particular object and not every object of its category.
+
+\begin{figure}[H]
+\centering
+\fig{segtypes.pdf}{\columnwidth}
+\caption{Semantic and object segmentation of frame 0 of the video in Fig.~\ref{fig:task}. Semantic labels name a category (red: vehicle, green: person). Object labels separate individuals (each rider has its own colour).}
+\label{fig:segtypes}
+\end{figure}
+
+\subsection{Semi-Supervised Video Object Segmentation}
+\label{sec:vos}
+A video is a sequence of $T$ frames $I_0,\dots,I_{T-1}$. In semi-supervised VOS only the true segmentation of frame 0, with $K-1$ objects and background, is given. The word \emph{semi-supervised} refers to this single annotated frame at test time, not to how a model was trained. Every later frame must be segmented so that label $c$ marks the same physical object as label $c$ in frame 0. In the online setting used here, the result for frame $t$ may depend only on the first mask and the frames $I_0,\dots,I_t$, as needed for a live stream. For every pixel and label a method estimates the probability that the pixel has this label, given that information, which is called the posterior, and predicts the label with the highest posterior. The difficulty is to keep the identity of each object despite motion, deformation, occlusion and similar-looking distractors, while the only information about what each object looks like comes from frame 0 and from the method's own earlier predictions.
+
+\subsection{Evaluation Metrics}
+\label{sec:metrics}
+A prediction is judged against a segmentation drawn by hand. For one object in one frame, let $\hat{\mathcal{M}}$ be the predicted mask and $\mathcal{M}$ the true mask. VOS benchmarks use two scores~\cite{perazzi2016davis,pont2017davis}, the region similarity $\mathcal{J}$ and the contour accuracy $\mathcal{F}$, named after the Jaccard index and the F-measure on which they are based.
+
+\textbf{Region similarity $\mathcal{J}$.} $\mathcal{J}$ is the Jaccard index of the two masks, also called intersection over union,
+\begin{equation}
+\mathcal{J}=\frac{|\hat{\mathcal{M}}\cap\mathcal{M}|}{|\hat{\mathcal{M}}\cup\mathcal{M}|},
+\label{eq:J}
+\end{equation}
+where $|\cdot|$ is the number of pixels in a set. The numerator counts the pixels that both masks assign to the object, and the denominator those that at least one of them assigns to it. $\mathcal{J}$ lies between 0 and 1 and equals 1 only for identical masks. A missed object pixel lowers the numerator, and a background pixel wrongly added raises the denominator.
+
+\textbf{Contour accuracy $\mathcal{F}$.} $\mathcal{F}$ compares the boundaries of the two masks. As in the official evaluation code~\cite{davis2017code}, a boundary pixel is a pixel whose label differs from that of its right, lower or lower-right neighbour. A boundary pixel is matched when the other boundary passes within a distance $d$ of it, where $d$ is 0.8\% of the image diagonal, rounded up (8 pixels for an $854\times480$ frame). The boundary precision $P_{\mathrm{b}}$ is the fraction of predicted boundary pixels that are matched, and the boundary recall $R_{\mathrm{b}}$ is the fraction of true boundary pixels that are matched. $\mathcal{F}$ is their harmonic mean,
+\begin{equation}
+\mathcal{F}=\frac{2P_{\mathrm{b}}R_{\mathrm{b}}}{P_{\mathrm{b}}+R_{\mathrm{b}}},
+\label{eq:F}
+\end{equation}
+which is high only when both are high. If both masks are empty, the code sets both scores to 1.
+
+Fig.~\ref{fig:metrics} shows why both scores are needed. The prediction misses one corner of the object and adds a small blob outside it. Both regions are small compared with the object and $\mathcal{J}$ stays at 0.86, but they change a larger share of the boundary and $\mathcal{F}$ drops to 0.78. $\mathcal{J}$ therefore measures how much of the area is right, and $\mathcal{F}$ measures how well the outline of the object is reproduced.
+
+\begin{figure}[H]
+\centering
+\fig{metrics.pdf}{0.66\columnwidth}
+\caption{Sketch of the two metrics for one object. Left: true mask (blue outline) and predicted mask (red outline), with their intersection in grey. $\mathcal{J}$ is the grey area divided by the total coloured area. Right: true boundary (blue) with the tolerance band of radius $d$ (light blue), and the predicted boundary inside the band (green, matched) or outside it (red, not matched).}
+\label{fig:metrics}
+\end{figure}
+
+\textbf{Aggregation.} For every object, $\mathcal{J}$ and $\mathcal{F}$ are averaged over its frames, leaving out frame 0, whose mask is given, and the last frame, as the official code does. These per-object averages are then averaged over all objects of a dataset. The main score is the mean of the two, $\mathcal{J}\&\mathcal{F}=\frac12(\mathcal{J}+\mathcal{F})$, reported in percent.
+
+\subsection{Vectors and Inner Product}
+The following subsections review the linear algebra that the method applies to feature vectors. A vector $\vec{x}\in\R^n$ is a column of $n$ real numbers. The inner product $\vec{x}^\top\vec{y}$ of two vectors is the sum of the products of their matching entries, the length (norm) of $\vec{x}$ is $\|\vec{x}\|=\sqrt{\vec{x}^\top\vec{x}}$, and two vectors are orthogonal when their inner product is 0. The cosine of the angle $\varphi$ between two nonzero vectors is
+\begin{equation}
+\cos\varphi=\frac{\vec{x}^\top\vec{y}}{\|\vec{x}\|\,\|\vec{y}\|} .
+\label{eq:cos}
+\end{equation}
+L2 normalisation divides a vector by its length. A normalised vector, written $\xh$, has length 1, and the cosine of two normalised vectors is simply their inner product.
+
+In this paper a patch feature is a vector in $\R^C$, where $C$ is the feature dimension (768 for the base-size ViT, ViT-B). Cosine similarity is most informative when the feature vectors point in many different directions. Let $\boldsymbol{\mu}$ be the mean of the normalised patch features of an image or a video. The anisotropy $\alpha$ is the mean cosine between two independently drawn patches. For independent draws the mean of the inner product is the inner product of the means, so $\alpha=\|\boldsymbol{\mu}\|^2$, a number between 0 and 1. When the vectors are spread evenly ($\alpha\approx0$), unrelated patches have cosines near 0 and similar patches stand out. When all vectors lie in a narrow cone around $\boldsymbol{\mu}$ ($\alpha\approx1$), every cosine is close to $\alpha$, and the differences that separate an object from its background are small compared with the shared part.
+
+\subsection{Matrices and Linear Systems}
+The transpose $A^\top$ of a matrix swaps its rows and columns, and a square matrix is symmetric if $A^\top=A$. The identity matrix $I$ has ones on the diagonal and zeros elsewhere, and the trace $\mathrm{tr}(A)$ is the sum of the diagonal entries. Let $N$ feature vectors $\vec{x}_1,\dots,\vec{x}_N$ be the rows of a matrix $X$. The $C\times C$ matrix $X^\top X$ is then the sum of the $N$ matrices $\vec{x}_i\vec{x}_i^\top$, one for each vector. It is symmetric and is called the Gram matrix. Because every vector adds its own term, new vectors can be added later without revisiting the old ones.
+
+A square system of linear equations $A\vec{w}=\vec{b}$ has exactly one solution for every $\vec{b}$ if and only if $A$ is invertible, that is, has an inverse $A^{-1}$ with $A^{-1}A=I$, or equivalently $\det(A)\neq0$. The solution $A^{-1}\vec{b}$ is computed in practice by Gaussian elimination and back substitution~\cite{anton2014elementary}, without forming the inverse.
+
+\subsection{Eigenvalues and Positive Definiteness}
+\label{sec:eig}
+A nonzero vector $\vec{v}$ is an eigenvector of a square matrix $M$ with eigenvalue $\nu$ if $M\vec{v}=\nu\vec{v}$. By the spectral theorem~\cite{anton2014elementary}, a real symmetric $C\times C$ matrix has $C$ real eigenvalues $\nu_1\ge\dots\ge\nu_C$ with eigenvectors $\vec{v}_1,\dots,\vec{v}_C$ of length 1 that are mutually orthogonal, and the matrix equals the sum of the matrices $\nu_j\vec{v}_j\vec{v}_j^\top$. The eigenvalues sum to the trace. The largest eigenvalue $\nu_1$ is the largest value of the Rayleigh quotient $\vec{a}^\top M\vec{a}/\vec{a}^\top\vec{a}$ over all nonzero $\vec{a}$, so the quotient at any particular $\vec{a}$ is a lower bound for $\nu_1$.
+
+A symmetric matrix $M$ is positive semi-definite if the number $\vec{a}^\top M\vec{a}$ is nonnegative for every vector $\vec{a}$, which holds exactly when all its eigenvalues are nonnegative. It is positive definite if this number is positive for every nonzero $\vec{a}$, which holds exactly when all its eigenvalues are positive, and it is then invertible. Two facts are used below. First, if $\Omega$ is a diagonal matrix with positive diagonal entries, $X^\top\Omega X$ is positive semi-definite, because $\vec{a}^\top X^\top\Omega X\vec{a}$ is a sum of squares with positive weights. Second, adding $\lambda I$ with $\lambda>0$ keeps the eigenvectors and adds $\lambda$ to every eigenvalue, so it turns a positive semi-definite matrix into a symmetric positive definite (SPD) one.
+
+\subsection{Least Squares and Ridge Regression}
+Stack $N$ normalised features as the rows of $X$ and their labels as the rows of $Y$. Row $i$ of $Y$ is one-hot, with a 1 in the column of the label of patch $i$ and 0 elsewhere. A linear classifier is a $C\times K$ matrix $W$ that gives class $c$ the score $\xh^\top\vec{w}_c$, where $\vec{w}_c$ is column $c$ of $W$. With more patches than dimensions, $XW=Y$ has more equations than unknowns and in general no exact solution. Weighted least squares gives patch $i$ an importance weight $\omega_i>0$ and chooses the $W$ that minimises the weighted sum of the squared differences between the scores of each patch and its one-hot label. Setting the derivative to zero gives a $C\times C$ system, the normal equations. Its matrix is singular when there are fewer patches than dimensions or when some feature dimensions are linear combinations of others, which is common for deep features. Ridge regression~\cite{hoerl1970ridge} adds a penalty, $\lambda'>0$ times the sum of the squared entries of $W$, and the same derivation gives
+\begin{equation}
+(G+\lambda' I)\,W = B,\qquad G=X^\top\Omega X,\quad B=X^\top\Omega Y ,
+\label{eq:ridge}
+\end{equation}
+where $\Omega$ is the diagonal matrix of the weights $\omega_i$. $G$ is a weighted Gram matrix and $B$ is called the cross matrix. By the two facts above, $G+\lambda'I$ is SPD, so \eqref{eq:ridge} has exactly one solution. To see what $\lambda'$ does, let $\nu_j$ and $\vec{v}_j$ be the eigenvalues and eigenvectors of $G$. The matrix $G+\lambda'I$ has the eigenvalues $\nu_j+\lambda'$, and its inverse has the same eigenvectors with the eigenvalues $1/(\nu_j+\lambda')$, because multiplying the two eigen-sums gives the sum of the matrices $\vec{v}_j\vec{v}_j^\top$, which is $I$. Hence
+\begin{equation}
+W=(G+\lambda'I)^{-1}B=\sum_{j=1}^C\frac{\vec{v}_j\,(\vec{v}_j^\top B)}{\nu_j+\lambda'} .
+\label{eq:ridgeeig}
+\end{equation}
+The part of $B$ along each eigenvector is divided by $\nu_j+\lambda'$. Plain least squares ($\lambda'=0$) would divide by $\nu_j$ itself and amplify noise along directions with a tiny $\nu_j$. A direction in which the data are strongly concentrated has a large $\nu_j$ and is divided by a large number.
+
+\subsection{Graph Laplacian}
+Consider a graph whose nodes are the pixels of an image and whose edges connect neighbouring pixels $p$ and $q$ with a weight $e_{pq}\ge0$ that is large when the two pixels have similar colour. The graph Laplacian is $L=D-\mathcal{E}$, where the matrix $\mathcal{E}$ holds the weights and the diagonal matrix $D$ holds, for every pixel, the sum of the weights of its edges. If $\vec{m}$ gives every pixel $p$ a value $m_p$, then $\vec{m}^\top L\vec{m}$ is half the sum of $e_{pq}(m_p-m_q)^2$ over all pairs of pixels. It is never negative, and it is small when strongly connected pixels have similar values. Edges across a colour boundary have weights near zero, so a smooth $\vec{m}$ may still change there.
+
+Suppose a first estimate $\vec{u}$ is available together with a confidence $\theta_p>0$ for every pixel. A refined estimate should stay close to $\vec{u}$ where the confidence is high and be smooth inside colour regions. It minimises the sum of $\theta_p(m_p-u_p)^2$ over all pixels plus $\vec{m}^\top L\vec{m}$, and setting the derivative to zero gives
+\begin{equation}
+(\Theta+L)\,\vec{m}=\Theta\,\vec{u},
+\label{eq:lapsys}
+\end{equation}
+where the diagonal matrix $\Theta$ holds the confidences. $\Theta$ is positive definite and $L$ is positive semi-definite, so $\Theta+L$ is SPD and the solution is unique.
+
+\subsection{Conjugate Gradient}
+System \eqref{eq:lapsys} has one unknown per pixel, about $4\times10^5$ for an $854\times480$ frame, so elimination is impractical. Since every pixel has at most eight neighbours, the product of the matrix with a vector can be computed directly from the image. The conjugate gradient (CG) method~\cite{hestenes1952cg} solves an SPD system with one such product per step. Each step moves the estimate along a search direction by the step length that minimises the error along it, and the directions are chosen so that progress along earlier directions is never undone. The error falls faster when the condition number $\kappa$, the ratio of the largest to the smallest eigenvalue of the matrix, is close to 1. Preconditioned CG (PCG) uses a preconditioner, an easy-to-invert approximation of the matrix, and is equivalent to CG on a rescaled system, which has a smaller condition number when the approximation is good. The Jacobi preconditioner is the diagonal of the matrix. It rescales every unknown and every equation by the square root of its diagonal entry, so that the rescaled matrix has ones on its diagonal, which helps most when these entries vary widely.
+
+\subsection{Explainable AI and Additive Attribution}\label{sec:attr}
+Explainable AI (XAI) explains single decisions of a model. Gradient-weighted class activation mapping (Grad-CAM)~\cite{selvaraju2017gradcam} highlights the image regions on which a class score depends. An additive attribution splits the change of a score, from a reference input to the actual input, into one contribution per input coordinate. SHAP (SHapley Additive exPlanations)~\cite{lundberg2017shap} uses the Shapley value. With the zero vector as reference, the coordinates are switched one at a time from 0 to their actual values, and the contribution of a coordinate is the change of the score when it is switched, averaged over all switching orders. For a linear score, a sum of coefficients times coordinates, switching a coordinate always adds its own term, whatever the order, so its attribution is exactly that term. The same holds for the coordinates of the input along orthonormal vectors such as the eigenvectors of Section~\ref{sec:eig}, because a linear score is also a sum of coefficients times these coordinates.
+
+\subsection{Related Work}
+\textbf{Trained VOS.} The models of Section~I match the current frame against stored features of past frames~\cite{oh2019stm,cheng2022xmem,cheng2024cutie,ravi2024sam2}.
+\textbf{Training-free propagation.} Besides kNN propagation~\cite{jabri2020crw,caron2021dino}, Uziel et al.~\cite{uziel2023vit} fit a per-video statistical model of feature clusters and smooth its output spatially with a conditional random field (CRF).
+\textbf{Closed-form models on fixed features.} Ridge regression~\cite{hoerl1970ridge} and its recursive form~\cite{haykin2014adaptive} learn linear maps without iterations. Graph Laplacians also spread labels over a graph in closed form~\cite{zhou2004consistency}. Removing a dominant common direction of feature vectors is known to improve their similarities~\cite{mu2018allbutthetop}.
+
+% =====================================================================
+\begin{figure*}[t]
+\centering
+\fig{pipeline.pdf}{\textwidth}
+\caption{MIRRA pipeline. A frozen backbone turns frames into patch features (patch tokens). kNN label propagation (top) and a closed-form ridge model stored as the Gram matrix $G_t$ and the cross matrix $B_t$ (bottom) give two class scores that are multiplied and refined with a Laplacian system. Confident posteriors update the Gram memory every 5 frames (grey dashed arrow), and the fused posterior also feeds the kNN vote of later frames (not drawn). In the figure, $Y_0$ is the frame-0 label matrix $p_0$, $\pi_t$ and $a_t$ hold $\pi$ and the scores $a_c$ of all $hw=P$ patches of frame $t$, and $\hat Y_t$ is the final mask.}
+\label{fig:pipeline}
+\end{figure*}
+
+\section{Methodology}
+
+\subsection{Problem Formulation and Pipeline Overview}
+A frozen backbone maps frame $I_t$ to a grid of $h\times w=P$ patch features. After L2 normalisation they are the rows of the matrix $X_t$, which has $P$ rows and $C$ columns. For every patch MIRRA computes a posterior over the $K$ labels, stored as the rows of $p_t$, starting from $p_0$, the one-hot labels of frame 0 at the patch centres, and turns $p_t$ into a pixel mask. Fig.~\ref{fig:pipeline} shows the five steps: kNN label propagation, a ridge appearance model, an incremental memory update, fusion, and Laplacian refinement. Figs.~\ref{fig:cknn}--\ref{fig:crefine} show the components in detail. Their pictures, weights and maps are the real values that MIRRA computes with DINOv3 ViT-B on the video of Fig.~\ref{fig:task}, at frame $t=5$.
+
+\subsection{Preprocessing}
+Frames are resized to a short side of 960 pixels (840 for DINOv2, so that its 14-pixel patches give the same grid), rounded to a multiple of the patch stride, the distance in pixels between neighbouring patches (16, or 14 for DINOv2, with the input of the SAM~2 image encoder rounded to a multiple of 32). Each colour channel is normalised with the mean and standard deviation used in the backbone's pretraining. An $854\times480$ frame, for example, gives a $60\times107$ grid with $P=6420$ patches ($60\times106$ for SAM~2). The first-frame mask is sampled at the patch centres, and void pixels, which the annotation leaves unlabelled, become background.
+
+\subsection{kNN Label Propagation}
+A patch of frame $t$ with feature $\xh$ is compared with the patches of frame 0 and of the previous $n$ frames, but only inside a square window of radius $r$ patches around its position, because objects move only a limited distance between frames. The $k$ candidates with the largest cosines $s_j=\xh^\top\xh_j$, numbered $j=1,\dots,k$, vote with their posteriors $p_j$, and the propagated probability is
+\begin{equation}
+\pi=\sum_{j=1}^{k} w_j\,p_j,\qquad w_j=\frac{\exp(s_j/T_s)}{\sum_{l=1}^{k}\exp(s_l/T_s)} ,
+\label{eq:prop}
+\end{equation}
+where the weights $w_j$ are a softmax of the similarities with temperature $T_s$. A small $T_s$ gives almost all weight to the most similar candidate. We use $T_s=0.1$, $n=15$, $k=10$ and $r=36$. Used alone, with $\pi$ as the posterior, \eqref{eq:prop} is the kNN baseline.
+
+Fig.~\ref{fig:cknn} follows one patch on the edge of a rider's helmet. Its ten neighbours lie on the helmet and at its edge in the previous frames. Seven of them are labelled as the rider and three mostly as background, and the weighted sum gives the rider a probability of 0.75. If the neighbours carry a wrong label, the patch inherits it.
+
+\begin{figure}[!htb]
+\centering
+\fig{comp_knn.pdf}{\columnwidth}
+\caption{kNN label propagation for one patch (black square in frame $t$). White squares mark its neighbours in the earlier frames (nine of ten, the tenth is in frame $t-4$). Every neighbour votes with its posterior $p_j$ (grey: background, red: rider, green: motorcycle) and its weight $w_j$. Views are cropped.}
+\label{fig:cknn}
+\end{figure}
+
+\subsection{Ridge Appearance Model}
+\label{sec:ridgeapp}
+The appearance model is the weighted ridge classifier \eqref{eq:ridge} over all patches stored so far. Background patches far outnumber object patches, and an unweighted fit would favour the background. A patch of class $c$ therefore gets a weight proportional to $n_c^{-\beta}$, where $n_c$ is the number of patches of class $c$ and $\beta=0.25$, and the weights are scaled to sum to the number of patches. With $\beta=0$ all weights are equal, with $\beta=1$ every class has the same total weight, and $\beta=0.25$ lies between the two. The classifier $W_t$ solves \eqref{eq:ridge} with the Gram and cross matrices $G_t$ and $B_t$ of all patches stored up to frame $t$ (Section~\ref{sec:mem}) and $\lambda'=\lambda\,\mathrm{tr}(G_t)/C$, where $\lambda=10^{-3}$. Because $\mathrm{tr}(G_t)/C$ is the mean eigenvalue of $G_t$, one value of $\lambda$ serves every backbone and video length. $W_t$ is computed with a direct solver (\texttt{torch.linalg.solve}), and frame $t$ is scored with the previous classifier $W_{t-1}$. The raw score $\xh^\top\vec{w}_c$ of a patch approximates a one-hot target, but it can be negative and its scale differs between classes. It is therefore raised to at least $\epsilon=10^{-3}$ and divided by $m_c$, the mean raw score of class $c$ on its own frame-0 patches (at least $\epsilon$). We write $a_c$ for this calibrated score of one patch. Before clipping, and when this mean exceeds $\epsilon$, the score divided by $m_c$ has mean 1 on the frame-0 patches of every class, small objects included.
+
+\subsection{Incremental Gram Memory}
+\label{sec:mem}
+The memory stores only $G_t$ ($C\times C$) and $B_t$ ($C\times K$), not the patches. It starts with $G_0$ and $B_0$, the matrices of \eqref{eq:ridge} for the frame-0 patches with their given labels $p_0$ and class-balance weights. Every 5 frames, the confident patches of the current frame, those whose largest posterior exceeds 0.9, are added,
+\begin{equation}
+G_t=G_{t-5}+X_S^\top\Omega_S X_S,\qquad B_t=B_{t-5}+X_S^\top\Omega_S Y_S,
+\label{eq:update}
+\end{equation}
+where the rows of $X_S$ are the features of the confident patches, the rows of $Y_S$ are their most probable labels in one-hot form, and $\Omega_S$ holds their class-balance weights. The update is skipped when at most 10 patches are confident. After each update $W_t$ and $m_c$ are recomputed, and between updates they keep their last values. Since a Gram matrix is a sum of one term per patch, $G_t$ and $B_t$ are exactly the Gram and cross matrices of all stored patches, so $W_t$ is the ridge classifier fitted on all of them. The memory has a fixed size of $C^2+CK$ numbers, 2.4~MB for $C=768$, independent of the video length.
+
+Fig.~\ref{fig:cridge} shows one update. Patches at object boundaries often have no label with a posterior above 0.9 and are left out, so that doubtful labels do not enter the memory. With the new classifier, the score of the right motorcycle in frame $t+1$ is high on it and near zero on the left one.
+
+\begin{figure}[!htb]
+\centering
+\fig{comp_ridge.pdf}{\columnwidth}
+\caption{Memory update and ridge solve. The confident patches of frame $t$ (white: left out) give the features $X_S$ and one-hot labels $Y_S$. Their products are added to $G_t$ and $B_t$, and the solution $W_t$ scores the patches of frame $t+1$ (map: right motorcycle). Only parts of the matrices are drawn.}
+\label{fig:cridge}
+\end{figure}
+
+\subsection{Fusion}
+Propagation carries each label from nearby positions in earlier frames, while the ridge score depends only on the feature of the patch itself. For one patch with propagated probabilities $\pi_c$, the entries of \eqref{eq:prop}, and calibrated scores $a_c$, the two are combined by multiplying them,
+\begin{equation}
+p_c=\frac{\pi_c\,a_c^{\gamma}}{\sum_{c'}\pi_{c'}\,a_{c'}^{\gamma}},\qquad \gamma=2 ,
+\label{eq:fuse}
+\end{equation}
+where $c'$ runs over all $K$ labels and the denominator makes the probabilities sum to 1. In logarithms the product becomes a sum in which $\log a_c$ is multiplied by $\gamma$, so $\gamma$ is the weight of appearance relative to propagation. A class keeps a high posterior only if both sources support it. The fused posterior is fed back into \eqref{eq:prop} for later frames.
+
+The upper row of Fig.~\ref{fig:crefine} gives an example. With the classifier of frame 0, the appearance score of the right motorcycle is also raised on the left one, because the two look alike. The propagated probability is almost zero there, because the neighbours of those patches carry the label of the left motorcycle, and the product keeps only the right one.
+
+\begin{figure}[!htb]
+\centering
+\fig{comp_refine.pdf}{\columnwidth}
+\caption{Fusion and refinement for the right motorcycle (dark: 0, yellow: 1). Top: propagated probability, squared appearance score, and fused posterior. Bottom: pixel posterior before and after refinement, enlarged, and a part of the pixel graph on the outline (dark: motorcycle, light: road). Thicker lines are larger weights between the drawn pixels (every fourth).}
+\label{fig:crefine}
+\end{figure}
+
+\subsection{Laplacian Pixel Refinement}
+The patch posterior is upsampled to the pixel grid by bilinear interpolation, each class map is rescaled to $[0,1]$ over the frame (min--max normalisation), as in the DINO evaluation code~\cite{caron2021dino}, and the values of every pixel are rescaled to sum to 1. This gives the coarse pixel posterior $U$, with one row per pixel and one column per class. Every pixel is connected to its eight neighbours. The weight $e_{pq}$ is a Gaussian function, with bandwidth $\sigma_I=0.05$, of the distance between the RGB colours of the two pixels (colours scaled to $[0,1]$), and it is multiplied by $1/\sqrt2$ for diagonal neighbours. The refined posterior $\tilde U$ solves \eqref{eq:lapsys} for all $K$ columns of $U$ at once, with the confidence $\theta_p=\lambda_r\delta_p^2+10^{-4}$, where $\delta_p$ is the difference between the two largest class probabilities of pixel $p$ in $U$ and $\lambda_r=1$. Confident pixels keep their value, and uncertain pixels near object boundaries take their label from neighbours of similar colour. The diagonal entries of the matrix range from about $10^{-4}$ to about 8, which the Jacobi preconditioner evens out. The system is solved with 100 PCG steps that start from $U$ and never form the matrix. The final mask gives every pixel the label with the largest refined probability.
+
+In the pixel graph of Fig.~\ref{fig:crefine} the pixels on each side of the outline are strongly connected, and the edges that cross it are weaker. Labels therefore spread more easily inside the motorcycle or inside the road than from one to the other.
+
+\subsection{Algorithm and Cost}
+\label{sec:cost}
+Algorithm~\ref{alg:mirra} lists all steps for one video. Every frame is processed once, in order, and later frames are never used. Besides $G$, $B$, $W$ and $m_c$, the method needs only the features and posteriors of frame 0 and of the previous $n$ frames, so its memory does not grow with the video.
+
+\begin{algorithm}[!htb]
+\caption{MIRRA for one video}
+\label{alg:mirra}
+\footnotesize
+\begin{algorithmic}[1]
+\Require frames $I_0,\dots,I_{T-1}$, frame-0 patch labels $p_0$
+\State $X_0\gets$ normalised backbone features of $I_0$
+\State $G,B\gets$ class-weighted Gram and cross matrix of $X_0$ and $p_0$
+\State $W\gets$ solution of \eqref{eq:ridge}; $m_c\gets$ mean scores on $X_0$
+\For{$t=1,\dots,T-1$}
+\State $X_t\gets$ normalised backbone features of $I_t$
+\State $\pi\gets$ kNN vote \eqref{eq:prop} over frame 0 and $n$ previous frames
+\State $a\gets$ scores $X_tW$, raised to at least $\epsilon$, divided by $m_c$
+\State $p_t\gets$ normalised product of $\pi$ and $a^{\gamma}$ \eqref{eq:fuse}
+\If{$t$ is a multiple of 5 and over 10 patches have $\max_c p_c>0.9$}
+\State add these patches with their predicted labels to $G$ and $B$ \eqref{eq:update}
+\State $W\gets$ solution of \eqref{eq:ridge}; recompute $m_c$
+\EndIf
+\State $U\gets$ $p_t$ on the pixel grid, rescaled
+\State $\tilde U\gets$ 100 PCG steps on \eqref{eq:lapsys}, starting from $U$
+\State mask of frame $t\gets$ label with the largest $\tilde U$ per pixel
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+The appearance model adds little to the cost of the vote. The implementation compares each of the $P$ patches with all $(n+1)P$ stored patches and then discards those outside the window. For $P=6420$, $C=768$ and $n=15$ this takes about $5\times10^{11}$ multiplications per frame. Adding the confident patches to $G$ takes at most $PC^2\approx4\times10^9$ multiplications and the solve about $3\times10^8$ operations, both only every fifth frame.
+
+\subsection{Geometric Interpretation}
+\label{sec:geom}
+Write each normalised feature as the (weighted) mean feature $\boldsymbol{\mu}$ plus its deviation from the mean. Expanding the inner product, the cosine of two patches is $\|\boldsymbol{\mu}\|^2$ plus terms that contain the deviations. The deviations average to zero, so for independently drawn patches these terms also average to zero and the mean cosine is $\alpha=\|\boldsymbol{\mu}\|^2$. Only the deviation terms tell an object from its background. When $\alpha$ is close to 1 they are small, and the top-$k$ ranking of \eqref{eq:prop} is decided by small differences.
+
+The ridge inverse treats the shared direction differently. Here $\boldsymbol{\mu}$ and $\alpha$ refer to the weighted set of stored patches, with weights that sum to $N$. Every patch adds its weight times $\|\xh\|^2=1$ to the trace of $G$, so the eigenvalues of $G$ sum to $N$. The Rayleigh quotient at $\boldsymbol{\mu}$ is the weighted sum of the squares $(\boldsymbol{\mu}^\top\xh_i)^2$ divided by $\|\boldsymbol{\mu}\|^2$. The weighted mean of $\boldsymbol{\mu}^\top\xh_i$ is $\|\boldsymbol{\mu}\|^2$, and a mean of squares is at least the square of the mean, so this quotient is at least $N\alpha$. Hence $\nu_1\ge N\alpha$, and every other eigenvalue is at most $N(1-\alpha)$, because the eigenvalues are nonnegative and sum to $N$. By \eqref{eq:ridgeeig}, ridge divides the part along the leading eigenvector by at least $N\alpha+\lambda'$ and every other part by at most $N(1-\alpha)+\lambda'$. Since $\lambda'/N=\lambda/C$ is below $10^{-5}$, for $\alpha=0.9$ the leading direction, which is close to $\boldsymbol{\mu}$ when $\alpha$ is large, is damped at least 8.99 times more than any other direction. The ridge scores therefore rely on the deviations, which separate objects but add little to the cosine when $\alpha$ is large.
+
+% =====================================================================
+\section{Experimental Setup}
+
+\subsection{Datasets}
+DAVIS-17 (Densely Annotated VIdeo Segmentation 2017)~\cite{pont2017davis} contains high-quality videos of 480 pixel rows (480p) with several interacting objects. Its training split (\emph{train}, 60 videos, 4\,209 frames, 144 objects) is used only to choose settings. Because the annotations of its test split are not public, its validation split (\emph{val}, 30 videos, 1\,999 frames, 61 objects) serves as the test set. SegTrack-v2~\cite{li2013segtrack} (14 videos, 1\,066 frames, 24 objects) has low resolution and small objects. For YouTube-VOS 2019~\cite{xu2018youtubevos} we use the first 100 test videos (sorted by ID) with released annotations and an object in frame 0, annotated at every 5th frame (2\,720 frames, 198 objects). Only these annotated frames are processed.
+
+\subsection{Backbones and Baselines}
+We test eleven frozen backbones from the timm (PyTorch Image Models) library~\cite{wightman2019timm}: DINOv3 ViT-S/B/L~\cite{simeoni2025dinov3}, DINOv2 ViT-S~\cite{oquab2024dinov2}, CLIP ViT-B (DFN)~\cite{fang2024dfn}, the Hiera-B+ trunk of the SAM~2.1 image encoder~\cite{ravi2024sam2}, ConvNeXt-S (DINOv3) and ConvNeXt-B (IN-22k)~\cite{liu2022convnext}, ConvNeXtV2-T~\cite{woo2023convnextv2}, ResNet-50~\cite{he2016resnet} and EfficientNetV2-S (IN-21k)~\cite{tan2021efficientnetv2}. Hiera is the hierarchical transformer of SAM~2, ConvNeXt, ResNet and EfficientNet are convolutional neural networks (CNNs), and CLIP (Contrastive Language--Image Pre-training) learns from pairs of images and text. T, S, B and L denote tiny, small, base and large models, and the parentheses name the pretraining data or method (DFN: data filtering networks, IN-22k and IN-21k: ImageNet-22k and -21k). ConvNeXt-B, ConvNeXtV2-T and EfficientNetV2-S were then fine-tuned with labels on ImageNet-1k, on which ResNet-50 is trained. In Table~\ref{tab:xarch} the number after the slash is the patch size in pixels, B+ is a size between B and L, SAM~2.1 is the updated release of SAM~2, and FCMAE (fully convolutional masked autoencoder) is the self-supervised pretraining of ConvNeXtV2. CNN and Hiera features are taken at stride 16. The anisotropy $\alpha$ of each backbone in Table~\ref{tab:xarch} is the mean cosine of random patch pairs within a video, averaged over the first eight DAVIS-17 val videos. The baselines are kNN propagation with the default setting of the DINO evaluation protocol ($n=7$, $k=5$, $r=12$) and with our tuned setting ($n=15$, $k=10$, $r=36$), each with and without the same refinement, and the published method of Uziel et al.~\cite{uziel2023vit}, re-run with the same backbones.
+
+\subsection{Validation Strategy}
+All design choices and hyperparameters, the constants set by hand ($n$, $k$, $r$, $\beta$, $\lambda$, $\epsilon$, $\gamma$, $\sigma_I$, $\lambda_r$, update interval and confidence threshold), were chosen on DAVIS-17 train and then kept fixed. Only $T_s$ is taken from the DINO protocol~\cite{caron2021dino}. The kNN baseline uses the same tuned propagation and the same refinement as MIRRA, so each comparison isolates the ridge memory. The DAVIS-17 val results are not fully independent of the design choices, because val results of an earlier variant were known when the final configuration was chosen on train. Results of that variant on SegTrack-v2 and YouTube-VOS were also known, but neither dataset was used for any decision.
+
+\subsection{Implementation and Reproducibility}
+The code uses PyTorch and timm on one RTX~5060~Ti (16~GB), with Gram matrices and solves in 32-bit floating point, and uses at most 4.1~GB of graphics-card (GPU) memory with DINOv3 ViT-B on DAVIS-17 val. The method is deterministic. $\mathcal{J}$ and $\mathcal{F}$ are computed with the official DAVIS code~\cite{davis2017code} on all three datasets and aggregated as in Section~\ref{sec:metrics}. $\Delta$ is computed from unrounded scores.
+
+% =====================================================================
+\section{Results and Analysis}
+
+\subsection{Comparison with Baselines}
+Table~\ref{tab:main} reports DAVIS-17 val. With DINOv3 ViT-B, MIRRA reaches 81.88, +5.22 over kNN propagation with identical propagation and refinement and +4.74 over the best kNN setting. The gain holds for SAM~2.1 (+0.74 over its best kNN) and is large for ConvNeXt-S (+11.08). The method of Uziel et al. is 15 to 17 points lower with the same backbones. Refinement adds 1.18 points through $\mathcal{J}$ (76.71 to 79.12), while $\mathcal{F}$ is unchanged (84.69 vs.\ 84.63).
+
+\begin{table}[!htb]
+\centering
+\caption{DAVIS-17 Val Comparison. Default: protocol setting $n,k,r=7,5,12$. Tuned: $15,10,36$. +ref.: with Laplacian refinement. --: not run. prop.: propagation, w/o: without}
+\label{tab:main}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\columnwidth}{!}{\input{tables/main.tex}}
+\end{table}
+
+\subsection{Generalisation Across Datasets}
+Under identical settings on three datasets (Table~\ref{tab:xdata}) MIRRA wins 8 of 9 pairs, with a mean gain of +5.76. The single loss is SAM~2.1 on SegTrack-v2 ($-0.05$). For SAM~2.1 the default kNN setting with refinement stays above MIRRA on SegTrack-v2 and YouTube-VOS (84.29 vs.\ 80.97 and 77.80 vs.\ 76.81).
+
+\begin{table}[!htb]
+\centering
+\caption{kNN Propagation $\rightarrow$ MIRRA at Identical Propagation. $\Delta$: MIRRA minus kNN. YT-VOS-19: YouTube-VOS 2019, $^\dagger$annotated every 5th frame}
+\label{tab:xdata}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\input{tables/cross_dataset.tex}
+\end{table}
+
+\subsection{Generalisation Across Architectures}
+Table~\ref{tab:xarch} covers eleven backbones. MIRRA improves on kNN propagation with the same setting for ten of them. The gain is largest for the ConvNeXt family ($\alpha\ge0.77$, +13.4 to +17.5), +2.1 to +5.2 for DINOv3 and SAM~2.1, and below +0.5 for DINOv2-S and CLIP. On EfficientNetV2-S, the most isotropic feature space ($\alpha=0.08$), MIRRA is 6.21 points lower. Against the best kNN setting it wins on 8 of 11 and loses on CLIP, ResNet-50 and EfficientNetV2-S.
+
+\begin{table}[!htb]
+\centering
+\caption{Cross-Architecture Results on DAVIS-17 Val. kNN (same prop.): same propagation and refinement as MIRRA. Best kNN: best of four kNN settings. $\Delta$: MIRRA minus kNN (same prop.)}
+\label{tab:xarch}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\columnwidth}{!}{\input{tables/cross_arch.tex}}
+\end{table}
+
+Fig.~\ref{fig:geom} plots the gain against $\alpha$. The Spearman correlation $\rho$, the correlation between the ranks of the gains and the ranks of $\alpha$, is 0.73 over the eleven backbones. Its $p$-value, the probability of a correlation at least this large in absolute value if gain and $\alpha$ were unrelated, is 0.011. The correlation comes mainly from the ConvNeXt family at high $\alpha$ and EfficientNetV2-S at the lowest $\alpha$. Between these extremes the gain ranges from +0.1 to +5.2 and is not ordered by $\alpha$.
+
+\begin{figure}[!htb]
+\centering
+\fig{geometry.pdf}{\columnwidth}
+\caption{Left: gain $\Delta$ of MIRRA over kNN propagation versus anisotropy $\alpha$ (DAVIS-17 val, v3/v2: DINOv3/DINOv2 ViT, CNX: ConvNeXt, CNXv2: ConvNeXtV2, SAM2: SAM~2.1 Hiera-B+, R50: ResNet-50, EffV2-S: EfficientNetV2-S). Right: share of the leading eigen-direction in the attribution \eqref{eq:attr} of frame-0 kNN evidence (neighbours fixed) and ridge score.}
+\label{fig:geom}
+\end{figure}
+
+\subsection{Explainability}
+Grad-CAM attributes a score to backbone activations, which both methods share, whereas the two scores computed from these fixed features can be attributed exactly. With the kNN neighbours and weights held fixed, both scores are linear in the query feature $\xh$. Let $\nu_j$ and $\vec{v}_j$ be the eigenvalues and eigenvectors of the frame-0 Gram matrix $G_0$, $z_j=\vec{v}_j^\top\xh$ the coordinates of the query along them, and $\vec{b}_c$ column $c$ of $B_0$. By \eqref{eq:ridgeeig} the ridge score of class $c$ is
+\begin{equation}
+\xh^\top(G_0+\lambda'I)^{-1}\vec{b}_c=\sum_j\frac{\vec{v}_j^\top\vec{b}_c}{\nu_j+\lambda'}\,z_j ,
+\label{eq:attr}
+\end{equation}
+and the cosine with a frame-0 patch is, in the same way, a sum over $j$ of its own coordinate along $\vec{v}_j$ times $z_j$. By Section~\ref{sec:attr}, term $j$ is the attribution $\phi_j$ of direction $\vec{v}_j$. For kNN the terms are averaged over the $k$ frame-0 neighbours with the weights of \eqref{eq:prop}.
+
+The share $|\phi_1|/\sum_j|\phi_j|$ of the leading direction is computed for every object patch of every 5th frame of DAVIS-17 val, with $c$ its true object, and averaged per video. Patches of objects that cover no frame-0 patch centre, whose ridge score is therefore zero, are excluded (97 of 287,083). $\vec{v}_1$ is the mean direction (the mean absolute cosine between $\vec{v}_1$ and $\boldsymbol{\mu}$ is at least 0.93 for every backbone). Its share is 0.05 to 0.94 for kNN but 0.01 to 0.04 for ridge (Fig.~\ref{fig:geom}, right), since \eqref{eq:attr} divides it by the largest eigenvalue. Over the eleven backbones the kNN share follows $\alpha$ ($\rho=0.96$), correlates with $\Delta$ ($\rho=0.67$, $p=0.023$) and is lowest where MIRRA gains least. Fig.~\ref{fig:xai} shows one illustrative frame. For ConvNeXt-S the prototype cosine, the cosine to the object's mean frame-0 feature, is 0.96 on the object and 0.97 on the background. The shared term $\phi_1$ thus hides the object, and kNN ranks cosines that contain the same term. Without $\phi_1$ the object appears, and the ridge score, which damps $\phi_1$, separates it (0.77 vs.\ 0.05). For ViT-B the prototype cosine already separates it (0.80 vs.\ 0.48) and ridge sharpens it (0.90 vs.\ 0.08).
+
+\begin{figure}[!htb]
+\centering
+\fig{xai.pdf}{\columnwidth}
+\caption{Visual attribution on one illustrative frame (DAVIS-17 val, \textit{india}, frame 76). Columns: frame, prototype cosine (cosine to the object's mean frame-0 feature), the same without $\phi_1$ (rescaled per panel), calibrated frame-0 ridge score. Green: object contour. Numbers: mean on object / background.}
+\label{fig:xai}
+\end{figure}
+
+An example-based attribution, which splits a score over the frame-0 patches $i$ (kNN vote: its weight in \eqref{eq:prop}, ridge vote: its term when $\vec{b}_c$ is written as a weighted sum of frame-0 features), favours kNN. With ViT-B, averaged over 61 objects, 74\% of the weight of the ten largest kNN votes lies on the query's own object, against 62\% for ridge, since identity among similar objects comes from propagation.
+
+\subsection{Per-Object and Qualitative Analysis}
+Fig.~\ref{fig:objects} splits the DAVIS-17 val result into its 61 objects. With ViT-B, MIRRA is more than 0.5 points better than kNN propagation on 44 objects and more than 0.5 points worse on 4. With ConvNeXt-S the counts are 55 and 3, and with SAM~2.1 (not plotted), whose mean gain is smaller, 32 and 22. The gain is concentrated on the objects that kNN tracks badly. With ViT-B it averages 16.0 points on the 12 objects whose kNN score is below 60 and 2.6 points on the others, which have less room to improve. Small objects also gain more on average. For the 13 objects that cover less than 1\% of frame 0 the mean gain is 8.2 points with ViT-B and 20.0 with ConvNeXt-S, against 4.4 and 16.9 for larger ones. They also start from a lower kNN score, on average 51.8 against 83.4 with ViT-B. Two objects cover no patch centre in frame 0 and score 0 with both methods.
+
+\begin{figure}[!htb]
+\centering
+\fig{objects.pdf}{\columnwidth}
+\caption{Per-object $\mathcal{J}\&\mathcal{F}$ on DAVIS-17 val. Left: kNN propagation against MIRRA, where points above the diagonal are improvements. Right: gain against the area of the object in frame 0.}
+\label{fig:objects}
+\end{figure}
+
+Fig.~\ref{fig:qual} shows three frames, chosen to illustrate two gains and one failure. In the first row a woman reappears after a passer-by has hidden her. Propagation recovers only her face, while MIRRA recovers most of her body except the lower part. In the second row kNN loses most of the dog on the left. MIRRA recovers most of it, but gives part of the small dog the same label. In the third row both methods give the dog at the right the label of the other dog, so MIRRA does not resolve every confusion between similar objects.
+
+\begin{figure}[!htb]
+\centering
+\fig{qualitative.pdf}{\columnwidth}
+\caption{Masks on DAVIS-17 val, one colour per object: \textit{india}, frame 79 (top), and \textit{dogs-jump}, frames 16 (middle) and 48 (bottom), each with a different backbone. Ground truth: true mask.}
+\label{fig:qual}
+\end{figure}
+
+\subsection{Ablation Study}
+Table~\ref{tab:abl} removes one component at a time. Without propagation (all propagated probabilities set to 1) the ridge model alone confuses similar objects. Without the memory update the model contains only the first frame and degrades as the object changes, which gives the largest drop for ViT-B ($-7.71$). Class balancing and calibration do not matter for ViT-B but are worth 6.1 and 5.3 points on ConvNeXt-S, where background dominates the Gram matrix.
+
+\begin{table}[!htb]
+\centering
+\caption{Ablation on DAVIS-17 Val ($\mathcal{J}\&\mathcal{F}$). $\Delta$: Change Against the Full Method, w/o: Without}
+\label{tab:abl}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\input{tables/ablation.tex}
+\end{table}
+
+
+\subsection{Sensitivity to the Settings}
+Table~\ref{tab:sens} changes one setting at a time with ViT-B. Over three orders of magnitude of $\lambda$ the score stays within 0.7 points. The weight $\gamma$ changes the score by less than 0.1. The update interval matters most. Updating every 10 or 20 frames costs 1.7 and 3.1 points, because the memory then lags behind the changing appearance of the object. A $\lambda$ of $10^{-2}$ scores 0.36 points higher on val, but the settings were chosen on train and are kept.
+
+\begin{table}[!htb]
+\centering
+\caption{Sensitivity of MIRRA (ViT-B, DAVIS-17 Val, $\mathcal{J}\&\mathcal{F}$). Bold: Setting Used in This Paper}
+\label{tab:sens}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\input{tables/sensitivity.tex}
+\end{table}
+
+\subsection{Limitations}
+One linear model per video cannot represent well an object that is not linearly separable from the background in the feature space. MIRRA helps little on DINOv2-S ($\alpha=0.25$, $+0.14$) and loses 6.21 points on EfficientNetV2-S ($\alpha=0.08$), the most isotropic space tested. The memory also never removes a patch. One that is confidently mislabelled stays in $G_t$ and $B_t$, and its error influences every later frame.
+
+% =====================================================================
+\section{Conclusion and Future Work}
+MIRRA stores each object's appearance in a Gram-matrix memory and reads it with a closed-form ridge solution, without training and with memory (2.4~MB for $C=768$) and update cost independent of the video length. Combined with kNN label propagation and a Laplacian refinement solved by conjugate gradient, it improves training-free VOS at identical propagation on 10 of 11 backbones and on 8 of 9 dataset--backbone pairs (mean +5.76 $\mathcal{J}\&\mathcal{F}$). An eigen-basis attribution agrees: the shared mean direction carries up to 94\% of the kNN evidence but under 5\% of the ridge score.
+
+\textbf{Future work.} The Woodbury identity~\cite{golub2013matrix} could update the inverse directly, and later objects could become new columns of $B_t$.
+
+\section*{Code and Video}
+\noindent Code: \repourl\\
+Video: \videourl
+
+\section*{Acknowledgment}
+The author thanks the lecturers of IF2123 Linear Algebra and Geometry for the course material.
+
+\begin{thebibliography}{99}
+\footnotesize
+\bibitem{oh2019stm} S. W. Oh, J.-Y. Lee, N. Xu, and S. J. Kim, ``Video object segmentation using space-time memory networks,'' in \emph{Proc. IEEE/CVF Int. Conf. Comput. Vis. (ICCV)}, 2019, pp. 9226--9235.
+\bibitem{cheng2022xmem} H. K. Cheng and A. G. Schwing, ``XMem: Long-term video object segmentation with an Atkinson--Shiffrin memory model,'' in \emph{Proc. Eur. Conf. Comput. Vis. (ECCV)}, 2022, pp. 640--658.
+\bibitem{cheng2024cutie} H. K. Cheng, S. W. Oh, B. Price, J.-Y. Lee, and A. Schwing, ``Putting the object back into video object segmentation,'' in \emph{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2024, pp. 3151--3161.
+\bibitem{ravi2024sam2} N. Ravi \emph{et al.}, ``SAM 2: Segment anything in images and videos,'' in \emph{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2025, arXiv:2408.00714.
+\bibitem{caron2021dino} M. Caron \emph{et al.}, ``Emerging properties in self-supervised vision transformers,'' in \emph{Proc. IEEE/CVF Int. Conf. Comput. Vis. (ICCV)}, 2021, pp. 9650--9660.
+\bibitem{oquab2024dinov2} M. Oquab \emph{et al.}, ``DINOv2: Learning robust visual features without supervision,'' \emph{Trans. Mach. Learn. Res.}, 2024.
+\bibitem{simeoni2025dinov3} O. Sim\'eoni \emph{et al.}, ``DINOv3,'' arXiv:2508.10104, 2025.
+\bibitem{jabri2020crw} A. Jabri, A. Owens, and A. A. Efros, ``Space-time correspondence as a contrastive random walk,'' in \emph{Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol. 33, 2020, pp. 19545--19560.
+\bibitem{uziel2023vit} R. Uziel, O. Dinari, and O. Freifeld, ``From ViT features to training-free video object segmentation via streaming-data mixture models,'' in \emph{Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol. 36, 2023.
+\bibitem{hoerl1970ridge} A. E. Hoerl and R. W. Kennard, ``Ridge regression: Biased estimation for nonorthogonal problems,'' \emph{Technometrics}, vol. 12, no. 1, pp. 55--67, 1970.
+\bibitem{haykin2014adaptive} S. Haykin, \emph{Adaptive Filter Theory}, 5th ed. Upper Saddle River, NJ, USA: Pearson, 2014.
+\bibitem{levin2008matting} A. Levin, D. Lischinski, and Y. Weiss, ``A closed-form solution to natural image matting,'' \emph{IEEE Trans. Pattern Anal. Mach. Intell.}, vol. 30, no. 2, pp. 228--242, 2008.
+\bibitem{grady2006random} L. Grady, ``Random walks for image segmentation,'' \emph{IEEE Trans. Pattern Anal. Mach. Intell.}, vol. 28, no. 11, pp. 1768--1783, 2006.
+\bibitem{zhou2004consistency} D. Zhou, O. Bousquet, T. N. Lal, J. Weston, and B. Sch\"olkopf, ``Learning with local and global consistency,'' in \emph{Adv. Neural Inf. Process. Syst. (NIPS)}, vol. 16, 2004, pp. 321--328.
+\bibitem{he2013guided} K. He, J. Sun, and X. Tang, ``Guided image filtering,'' \emph{IEEE Trans. Pattern Anal. Mach. Intell.}, vol. 35, no. 6, pp. 1397--1409, 2013.
+\bibitem{mu2018allbutthetop} J. Mu and P. Viswanath, ``All-but-the-top: Simple and effective postprocessing for word representations,'' in \emph{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2018.
+\bibitem{golub2013matrix} G. H. Golub and C. F. Van Loan, \emph{Matrix Computations}, 4th ed. Baltimore, MD, USA: Johns Hopkins Univ. Press, 2013.
+\bibitem{anton2014elementary} H. Anton and C. Rorres, \emph{Elementary Linear Algebra: Applications Version}, 11th ed. Hoboken, NJ, USA: Wiley, 2014.
+\bibitem{hestenes1952cg} M. R. Hestenes and E. Stiefel, ``Methods of conjugate gradients for solving linear systems,'' \emph{J. Res. Nat. Bur. Standards}, vol. 49, no. 6, pp. 409--436, 1952.
+\bibitem{perazzi2016davis} F. Perazzi, J. Pont-Tuset, B. McWilliams, L. Van Gool, M. Gross, and A. Sorkine-Hornung, ``A benchmark dataset and evaluation methodology for video object segmentation,'' in \emph{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2016, pp. 724--732.
+\bibitem{pont2017davis} J. Pont-Tuset, F. Perazzi, S. Caelles, P. Arbel\'aez, A. Sorkine-Hornung, and L. Van Gool, ``The 2017 DAVIS challenge on video object segmentation,'' arXiv:1704.00675, 2017.
+\bibitem{li2013segtrack} F. Li, T. Kim, A. Humayun, D. Tsai, and J. M. Rehg, ``Video segmentation by tracking many figure-ground segments,'' in \emph{Proc. IEEE Int. Conf. Comput. Vis. (ICCV)}, 2013, pp. 2192--2199.
+\bibitem{ding2023mose} H. Ding, C. Liu, S. He, X. Jiang, P. H. S. Torr, and S. Bai, ``MOSE: A new dataset for video object segmentation in complex scenes,'' in \emph{Proc. IEEE/CVF Int. Conf. Comput. Vis. (ICCV)}, 2023, pp. 20224--20234.
+\bibitem{xu2018youtubevos} N. Xu \emph{et al.}, ``YouTube-VOS: A large-scale video object segmentation benchmark,'' arXiv:1809.03327, 2018.
+\bibitem{dosovitskiy2021vit} A. Dosovitskiy \emph{et al.}, ``An image is worth 16x16 words: Transformers for image recognition at scale,'' in \emph{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2021.
+\bibitem{wightman2019timm} R. Wightman, ``PyTorch image models,'' GitHub repository. [Online]. Available: \url{https://github.com/huggingface/pytorch-image-models} (accessed Dec. 10, 2026).
+\bibitem{fang2024dfn} A. Fang, A. M. Jose, A. Jain, L. Schmidt, A. Toshev, and V. Shankar, ``Data filtering networks,'' in \emph{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2024.
+\bibitem{liu2022convnext} Z. Liu, H. Mao, C.-Y. Wu, C. Feichtenhofer, T. Darrell, and S. Xie, ``A ConvNet for the 2020s,'' in \emph{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2022, pp. 11976--11986.
+\bibitem{woo2023convnextv2} S. Woo \emph{et al.}, ``ConvNeXt V2: Co-designing and scaling ConvNets with masked autoencoders,'' in \emph{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2023, pp. 16133--16142.
+\bibitem{he2016resnet} K. He, X. Zhang, S. Ren, and J. Sun, ``Deep residual learning for image recognition,'' in \emph{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2016, pp. 770--778.
+\bibitem{tan2021efficientnetv2} M. Tan and Q. V. Le, ``EfficientNetV2: Smaller models and faster training,'' in \emph{Proc. Int. Conf. Mach. Learn. (ICML)}, 2021, pp. 10096--10106.
+\bibitem{selvaraju2017gradcam} R. R. Selvaraju, M. Cogswell, A. Das, R. Vedantam, D. Parikh, and D. Batra, ``Grad-CAM: Visual explanations from deep networks via gradient-based localization,'' in \emph{Proc. IEEE Int. Conf. Comput. Vis. (ICCV)}, 2017, pp. 618--626.
+\bibitem{lundberg2017shap} S. M. Lundberg and S.-I. Lee, ``A unified approach to interpreting model predictions,'' in \emph{Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol. 30, 2017, pp. 4765--4774.
+\bibitem{davis2017code} DAVIS Challenge, ``DAVIS 2017 semi-supervised evaluation code,'' GitHub repository. [Online]. Available: \url{https://github.com/davisvideochallenge/davis2017-evaluation} (accessed Dec. 10, 2026).
+\end{thebibliography}
+
+\section*{Statement}
+I hereby declare that this paper is my own writing, not an adaptation or translation of someone else's paper, and not plagiarism.
+
+\noindent Bandung, 20 December 2026\\[8pt]
+\noindent [digital signature]\\[24pt]
+\noindent Mochamad Fachri Alfaridzi, 13525128
+
+\end{document}

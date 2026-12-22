@@ -1,0 +1,27 @@
+{
+ "knn": {
+  "knn_default": {"neighbours": {"n_last": 7, "k": 5, "radius": 12}, "refined": false},
+  "knn_default_ref": {"neighbours": {"n_last": 7, "k": 5, "radius": 12}},
+  "knn_tuned": {"refined": false},
+  "knn_tuned_ref": {}
+ },
+ "mirra": {
+  "mirra_noref": {"refined": false},
+  "mirra": {}
+ },
+ "ablation": {
+  "no_propagation": {"mirra": {"propagation": false}},
+  "no_update": {"mirra": {"update": 0}},
+  "no_balance": {"mirra": {"beta": 0}},
+  "no_calibration": {"mirra": {"calibrate": false}}
+ },
+ "sensitivity": {
+  "lambda_1e-4": {"mirra": {"lam": 1e-4}},
+  "lambda_1e-2": {"mirra": {"lam": 1e-2}},
+  "lambda_1e-1": {"mirra": {"lam": 1e-1}},
+  "gamma_1": {"mirra": {"gamma": 1}},
+  "gamma_3": {"mirra": {"gamma": 3}},
+  "update_10": {"mirra": {"update": 10}},
+  "update_20": {"mirra": {"update": 20}}
+ }
+}

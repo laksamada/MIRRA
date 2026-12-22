@@ -1,0 +1,14 @@
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Configuration & ViT-B & $\Delta$ & ConvNeXt-S & $\Delta$ \\
+\midrule
+MIRRA (full) & \textbf{81.88} &  & \textbf{64.51} &  \\
+\midrule
+w/o propagation ($\pi\equiv 1$) & 78.48 & $-3.40$ & 61.62 & $-2.89$ \\
+w/o memory update & 74.16 & $-7.71$ & 59.77 & $-4.74$ \\
+w/o class balance & 81.77 & $-0.11$ & 58.44 & $-6.07$ \\
+w/o calibration & 81.95 & $+0.07$ & 59.20 & $-5.30$ \\
+w/o refinement & 80.70 & $-1.18$ & 62.86 & $-1.65$ \\
+w/o ridge (kNN only) & 76.66 & $-5.22$ & 46.98 & $-17.53$ \\
+\bottomrule
+\end{tabular}
